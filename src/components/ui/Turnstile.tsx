@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useThemeStore } from "../../store/useThemeStore";
 
 // Widget anti-robots Cloudflare Turnstile. Le script n'est chargé que sur la page qui l'affiche.
+// Il reste invisible, sauf quand Cloudflare demande au visiteur de cocher une case.
 const SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined;
 
@@ -10,9 +11,12 @@ interface TurnstileOptions {
   theme: "light" | "dark";
   language: string;
   size: "flexible";
+  appearance: "always" | "execute" | "interaction-only";
   callback: (token: string) => void;
   "expired-callback": () => void;
   "error-callback": () => void;
+  "before-interactive-callback": () => void;
+  "after-interactive-callback": () => void;
 }
 
 interface TurnstileApi {
@@ -59,6 +63,8 @@ export function Turnstile({ onToken, resetSignal }: Props) {
   const onTokenRef = useRef(onToken);
   onTokenRef.current = onToken;
   const theme = useThemeStore((s) => s.theme);
+  // Vrai quand Cloudflare affiche la case à cocher ; sinon le conteneur sort du flux (aucun espace)
+  const [interactive, setInteractive] = useState(false);
 
   // Rendu du widget, refait au changement de thème
   useEffect(() => {
@@ -72,9 +78,13 @@ export function Turnstile({ onToken, resetSignal }: Props) {
           theme,
           language: "fr",
           size: "flexible",
+          // Invisible pour un visiteur normal : la case n'apparaît que si Cloudflare a un doute
+          appearance: "interaction-only",
           callback: (token) => onTokenRef.current(token),
           "expired-callback": () => onTokenRef.current(null),
           "error-callback": () => onTokenRef.current(null),
+          "before-interactive-callback": () => setInteractive(true),
+          "after-interactive-callback": () => setInteractive(false),
         });
       })
       .catch(() => onTokenRef.current(null));
@@ -93,5 +103,5 @@ export function Turnstile({ onToken, resetSignal }: Props) {
   }, [resetSignal]);
 
   if (!SITE_KEY) return null;
-  return <div ref={containerRef} className="turnstile" />;
+  return <div ref={containerRef} className={interactive ? "turnstile" : "turnstile turnstile--idle"} />;
 }

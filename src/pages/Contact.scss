@@ -228,9 +228,14 @@
   overflow: hidden;
 }
 
-// Widget anti-robots Cloudflare : place réservée pour éviter un saut de mise en page
-.turnstile {
-  min-height: 65px;
+// Widget anti-robots Cloudflare : hors du flux tant qu'aucune action n'est demandée,
+// pour ne pas ajouter d'écart dans la grille du formulaire
+.turnstile--idle {
+  position: absolute;
+  inset-inline: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 // Page de confirmation (/contact/confirmer)

@@ -39,6 +39,23 @@ function validate(values: Values): Errors {
 
 const DEFAULT_ERROR = "Le message n'a pas pu être envoyé.";
 
+const TOKEN_WAIT_MS = 8000;
+const TURNSTILE_PENDING =
+  "La vérification anti-robots n'a pas abouti. Si une case de vérification s'affiche au-dessus du bouton, cochez-la puis renvoyez.";
+
+/** Attend le jeton Turnstile au plus `timeout` ms ; null s'il n'arrive pas */
+function waitForToken(ref: { current: string | null }, timeout: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const check = () => {
+      if (ref.current) resolve(ref.current);
+      else if (Date.now() - start >= timeout) resolve(null);
+      else window.setTimeout(check, 200);
+    };
+    check();
+  });
+}
+
 /** Erreur expliquée par le serveur (limite atteinte, vérification échouée…), affichée telle quelle */
 class ServerError extends Error {}
 
@@ -50,7 +67,8 @@ export default function Contact() {
   const [status, setStatus] = useState<Status>("idle");
   // Message d'erreur renvoyé par le serveur (limite atteinte, vérification anti-robots…)
   const [serverError, setServerError] = useState(DEFAULT_ERROR);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  // Jeton Turnstile obtenu en arrière-plan (widget invisible sauf si Cloudflare demande une action)
+  const turnstileToken = useRef<string | null>(null);
   const [turnstileReset, setTurnstileReset] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -88,21 +106,20 @@ export default function Contact() {
       return;
     }
 
-    if (!turnstileToken) {
-      setServerError("La vérification anti-robots n'est pas terminée. Patientez un instant.");
-      setStatus("error");
-      return;
-    }
-
     // Envoi à la fonction serveur (api/contact.js), qui envoie un lien de confirmation au visiteur
     setStatus("sending");
     setMood("reflechie");
     const honeypot = new FormData(event.currentTarget).get("website");
-    fetch("/api/contact", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...values, website: typeof honeypot === "string" ? honeypot : "", turnstileToken }),
-    })
+    // Un clic rapide peut précéder la fin de la vérification : on l'attend quelques secondes
+    waitForToken(turnstileToken, TOKEN_WAIT_MS)
+      .then((token) => {
+        if (!token) throw new ServerError(TURNSTILE_PENDING);
+        return fetch("/api/contact", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...values, website: typeof honeypot === "string" ? honeypot : "", turnstileToken: token }),
+        });
+      })
       .then(async (response) => {
         const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         // Seule la réponse de la fonction serveur compte (pas une page HTML renvoyée par erreur)
@@ -121,7 +138,10 @@ export default function Contact() {
         say("Oups, le message n'est pas parti !", 3000);
       })
       // Un jeton Turnstile ne sert qu'une fois : nouvelle vérification pour le prochain envoi
-      .finally(() => setTurnstileReset((count) => count + 1));
+      .finally(() => {
+        // Sans jeton, rien n'a été consommé : la vérification en cours continue
+        if (turnstileToken.current) setTurnstileReset((count) => count + 1);
+      });
   };
 
   const errorList = (Object.keys(errors) as Field[]).filter((field) => errors[field]);
@@ -269,7 +289,12 @@ export default function Contact() {
                 <input id="field-website" name="website" type="text" tabIndex={-1} autoComplete="off" />
               </div>
 
-              <Turnstile onToken={setTurnstileToken} resetSignal={turnstileReset} />
+              <Turnstile
+                onToken={(token) => {
+                  turnstileToken.current = token;
+                }}
+                resetSignal={turnstileReset}
+              />
 
               <div className="contact__submit">
                 <Button type="submit" disabled={status === "sending"}>
