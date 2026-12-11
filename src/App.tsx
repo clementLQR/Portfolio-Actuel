@@ -20,6 +20,7 @@ const PAGE_LOADERS = {
   skills: () => import("./pages/Skills"),
   about: () => import("./pages/About"),
   contact: () => import("./pages/Contact"),
+  contactConfirm: () => import("./pages/ContactConfirm"),
   legal: () => import("./pages/Legal"),
   notFound: () => import("./pages/NotFound"),
 };
@@ -28,6 +29,7 @@ const ProjectDetail = lazy(PAGE_LOADERS.projectDetail);
 const Skills = lazy(PAGE_LOADERS.skills);
 const About = lazy(PAGE_LOADERS.about);
 const Contact = lazy(PAGE_LOADERS.contact);
+const ContactConfirm = lazy(PAGE_LOADERS.contactConfirm);
 const Legal = lazy(PAGE_LOADERS.legal);
 const NotFound = lazy(PAGE_LOADERS.notFound);
 
@@ -131,6 +133,7 @@ export default function App() {
               <Route path="/competences" element={<Skills />} />
               <Route path="/a-propos" element={<About />} />
               <Route path="/contact" element={<Contact />} />
+              <Route path="/contact/confirmer" element={<ContactConfirm />} />
               {LEGAL_PAGES.map((page) => (
                 <Route key={page.path} path={page.path} element={<Legal page={page} />} />
               ))}

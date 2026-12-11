@@ -1,15 +1,34 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { NOT_FOUND, PAGES, applyMeta, applyStaticContent, buildSitemap, type PageMeta } from "./src/seo";
+import { HIDDEN_PAGES, NOT_FOUND, PAGES, applyMeta, applyStaticContent, buildSitemap, type PageMeta } from "./src/seo";
 
-type ContactHandler = { POST: (request: Request) => Promise<Response> };
+type ApiHandler = { POST: (request: Request) => Promise<Response> };
 type NodeEnv = Record<string, string | undefined>;
 // Le strict nécessaire de la requête Node, sans dépendre de @types/node
-type IncomingRequest = { method?: string } & AsyncIterable<BlobPart>;
+type IncomingRequest = {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
+} & AsyncIterable<BlobPart>;
+
+// Routes serveur servies en local, et variables du .env qu'elles lisent
+const API_ROUTES = { "/api/contact": "/api/contact.js", "/api/contact-confirm": "/api/contact-confirm.js" };
+const SERVER_ENV = [
+  "RESEND_API_KEY",
+  "CONTACT_TO",
+  "CONTACT_FROM_EMAIL",
+  "CONTACT_TOKEN_SECRET",
+  "CONTACT_SITE_URL",
+  "TURNSTILE_SECRET_KEY",
+  "KV_REST_API_URL",
+  "KV_REST_API_TOKEN",
+  "UPSTASH_REDIS_REST_URL",
+  "UPSTASH_REDIS_REST_TOKEN",
+];
 
 /**
- * En développement seulement : fait tourner api/contact.js dans le serveur de Vite,
- * avec les variables du fichier .env (RESEND_API_KEY…). En ligne, c'est Vercel qui s'en charge.
+ * En développement seulement : fait tourner les fonctions de api/ dans le serveur de Vite,
+ * avec les variables du fichier .env. En ligne, c'est Vercel qui s'en charge.
  */
 function localApi(): Plugin {
   return {
@@ -18,26 +37,37 @@ function localApi(): Plugin {
     configureServer(server) {
       const env = loadEnv(server.config.mode, server.config.root, "");
       const processEnv = (globalThis as unknown as { process: { env: NodeEnv } }).process.env;
-      for (const key of ["RESEND_API_KEY", "CONTACT_TO", "CONTACT_FROM"]) {
+      for (const key of SERVER_ENV) {
         if (env[key]) processEnv[key] = env[key];
       }
 
-      server.middlewares.use("/api/contact", async (req, res, next) => {
-        const request = req as unknown as IncomingRequest;
-        if (request.method !== "POST") return next();
-        try {
-          const chunks: BlobPart[] = [];
-          for await (const chunk of request) chunks.push(chunk);
-          const body = new Blob(chunks);
-          const { POST } = (await server.ssrLoadModule("/api/contact.js")) as ContactHandler;
-          const response = await POST(new Request("http://localhost/api/contact", { method: "POST", body }));
-          res.statusCode = response.status;
-          res.setHeader("Content-Type", response.headers.get("Content-Type") ?? "application/json");
-          res.end(await response.text());
-        } catch (error) {
-          next(error);
-        }
-      });
+      for (const [route, file] of Object.entries(API_ROUTES)) {
+        server.middlewares.use(route, async (req, res, next) => {
+          const request = req as unknown as IncomingRequest;
+          if (request.method !== "POST") return next();
+          try {
+            const chunks: BlobPart[] = [];
+            for await (const chunk of request) chunks.push(chunk);
+            // En-têtes transmis comme sur Vercel (IP et navigateur servent aux limites et aux traces)
+            const headers = new Headers();
+            for (const [key, value] of Object.entries(request.headers)) {
+              if (typeof value === "string") headers.set(key, value);
+            }
+            if (!headers.has("x-forwarded-for") && request.socket?.remoteAddress) {
+              headers.set("x-forwarded-for", request.socket.remoteAddress);
+            }
+            const { POST } = (await server.ssrLoadModule(file)) as ApiHandler;
+            const response = await POST(
+              new Request(`http://localhost${route}`, { method: "POST", headers, body: new Blob(chunks) }),
+            );
+            res.statusCode = response.status;
+            res.setHeader("Content-Type", response.headers.get("Content-Type") ?? "application/json");
+            res.end(await response.text());
+          } catch (error) {
+            next(error);
+          }
+        });
+      }
     },
   };
 }
@@ -58,7 +88,7 @@ function seoPages(): Plugin {
       if (!index || index.type !== "asset") return;
       const html = String(index.source);
       const render = (meta: PageMeta) => applyStaticContent(applyMeta(html, meta), meta);
-      for (const meta of PAGES) {
+      for (const meta of [...PAGES, ...HIDDEN_PAGES]) {
         const fileName = meta.path === "/" ? "index.html" : `${meta.path.slice(1)}.html`;
         if (fileName === "index.html") index.source = render(meta);
         else this.emitFile({ type: "asset", fileName, source: render(meta) });

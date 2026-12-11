@@ -17,7 +17,7 @@ export interface PageMeta {
   /** Image de partage, chemin absolu sur le site */
   image: string;
   imageAlt: string;
-  /** Page à ne pas indexer (page introuvable) */
+  /** Page à ne pas indexer (page introuvable, confirmation de contact) */
   noindex?: boolean;
 }
 
@@ -73,9 +73,17 @@ export const NOT_FOUND: PageMeta = {
   noindex: true,
 };
 
+/** Pages générées au build mais hors sitemap et non indexées */
+export const HIDDEN_PAGES: PageMeta[] = [
+  {
+    ...page("/contact/confirmer", `Confirmer votre message | ${NAME}`, "Confirmez l'envoi de votre message à Clément Lequeurre."),
+    noindex: true,
+  },
+];
+
 export function metaFor(pathname: string): PageMeta {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
-  return PAGES.find((p) => p.path === path) ?? NOT_FOUND;
+  return PAGES.find((p) => p.path === path) ?? HIDDEN_PAGES.find((p) => p.path === path) ?? NOT_FOUND;
 }
 
 /** URL absolue d'une page (sans barre finale, sauf pour l'accueil) */

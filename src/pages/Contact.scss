@@ -227,3 +227,48 @@
   height: 1px;
   overflow: hidden;
 }
+
+// Widget anti-robots Cloudflare : place réservée pour éviter un saut de mise en page
+.turnstile {
+  min-height: 65px;
+}
+
+// Page de confirmation (/contact/confirmer)
+.contact-confirm {
+  &__card {
+    max-width: 760px;
+  }
+
+  &__icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    background: var(--accent-warm);
+    color: var(--text-on-accent);
+    clip-path: var(--chamfer-shape);
+  }
+
+  &__recap {
+    display: grid;
+    gap: var(--space-5);
+    width: 100%;
+
+    dd {
+      margin: var(--space-2) 0 0;
+    }
+  }
+
+  &__email {
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  &__message {
+    padding: var(--space-4);
+    border-left: 3px solid var(--accent);
+    background: color-mix(in srgb, var(--surface) 60%, transparent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

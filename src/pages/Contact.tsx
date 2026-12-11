@@ -5,6 +5,7 @@ import { Button } from "../components/ui/Button";
 import { ChamferCard } from "../components/ui/ChamferCard";
 import { Icon } from "../components/ui/Icon";
 import { Sparkle } from "../components/ui/Sparkle";
+import { Turnstile } from "../components/ui/Turnstile";
 import { CV, EXTERNAL_LINK, SOCIAL_LINKS } from "../data/navigation";
 import { useMascotteStore } from "../three/useMascotteStore";
 import "./Contact.scss";
@@ -16,16 +17,30 @@ type Status = "idle" | "sending" | "success" | "error";
 
 const EMPTY: Values = { name: "", email: "", message: "" };
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Mêmes limites que la fonction serveur (api/_lib/validation.js)
+const NAME_MAX = 100;
+const MESSAGE_MIN = 20;
+const MESSAGE_MAX = 2000;
 
 function validate(values: Values): Errors {
   const errors: Errors = {};
-  if (values.name.trim().length < 2) errors.name = "Indiquez votre nom (2 caractères minimum).";
+  const name = values.name.trim();
+  const message = values.message.trim();
+  if (name.length < 2) errors.name = "Indiquez votre nom (2 caractères minimum).";
+  else if (name.length > NAME_MAX) errors.name = `Votre nom ne peut pas dépasser ${NAME_MAX} caractères.`;
   if (!values.email.trim()) errors.email = "Indiquez votre adresse e-mail.";
-  else if (!EMAIL_PATTERN.test(values.email.trim()))
-    errors.email = "Cette adresse e-mail ne semble pas valide (exemple : nom@domaine.fr).";
-  if (values.message.trim().length < 20) errors.message = "Votre message doit faire au moins 20 caractères.";
+  else if (!EMAIL_PATTERN.test(values.email.trim()) || values.email.trim().length > 254)
+    errors.email = "Cette adresse e-mail ne semble pas valide (exemple : nom@domaine.fr).";
+  if (message.length < MESSAGE_MIN) errors.message = `Votre message doit faire au moins ${MESSAGE_MIN} caractères.`;
+  else if (message.length > MESSAGE_MAX)
+    errors.message = `Votre message ne peut pas dépasser ${MESSAGE_MAX} caractères (actuellement ${message.length}).`;
   return errors;
 }
+
+const DEFAULT_ERROR = "Le message n'a pas pu être envoyé.";
+
+/** Erreur expliquée par le serveur (limite atteinte, vérification échouée…), affichée telle quelle */
+class ServerError extends Error {}
 
 const LABELS: Record<Field, string> = { name: "Nom*", email: "E-mail*", message: "Message*" };
 
@@ -33,6 +48,10 @@ export default function Contact() {
   const [values, setValues] = useState<Values>(EMPTY);
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<Status>("idle");
+  // Message d'erreur renvoyé par le serveur (limite atteinte, vérification anti-robots…)
+  const [serverError, setServerError] = useState(DEFAULT_ERROR);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const { setMood, pulseMood, resetMood, say } = useMascotteStore.getState();
@@ -69,31 +88,40 @@ export default function Contact() {
       return;
     }
 
-    // Envoi à la fonction serveur (api/contact.js), qui transmet le message par e-mail
+    if (!turnstileToken) {
+      setServerError("La vérification anti-robots n'est pas terminée. Patientez un instant.");
+      setStatus("error");
+      return;
+    }
+
+    // Envoi à la fonction serveur (api/contact.js), qui envoie un lien de confirmation au visiteur
     setStatus("sending");
     setMood("reflechie");
     const honeypot = new FormData(event.currentTarget).get("website");
     fetch("/api/contact", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...values, website: typeof honeypot === "string" ? honeypot : "" }),
+      body: JSON.stringify({ ...values, website: typeof honeypot === "string" ? honeypot : "", turnstileToken }),
     })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
-      .then((result: { ok?: boolean }) => {
+      .then(async (response) => {
+        const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         // Seule la réponse de la fonction serveur compte (pas une page HTML renvoyée par erreur)
-        if (!result.ok) throw new Error("Réponse inattendue");
+        if (!response.ok || !result.ok) throw new ServerError(result.error ?? DEFAULT_ERROR);
         setStatus("success");
         pulseMood("heureuse", 3500);
-        say("Message reçu, merci !", 3500);
+        say("Plus qu'à confirmer !", 3500);
         setValues(EMPTY);
         formRef.current?.reset();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // Le message saisi est conservé : le visiteur peut réessayer ou écrire directement
+        setServerError(error instanceof ServerError ? error.message : DEFAULT_ERROR);
         setStatus("error");
         pulseMood("surprise", 2500);
         say("Oups, le message n'est pas parti !", 3000);
-      });
+      })
+      // Un jeton Turnstile ne sert qu'une fois : nouvelle vérification pour le prochain envoi
+      .finally(() => setTurnstileReset((count) => count + 1));
   };
 
   const errorList = (Object.keys(errors) as Field[]).filter((field) => errors[field]);
@@ -135,8 +163,11 @@ export default function Contact() {
               <span className="contact__success-icon">
                 <Icon name="check" size={32} />
               </span>
-              <h2>Message envoyé&nbsp;!</h2>
-              <p className="lead">Merci pour votre message. Je reviens vers vous très vite.</p>
+              <h2>Plus qu'une étape&nbsp;!</h2>
+              <p className="lead">
+                Vérifiez votre boîte mail pour confirmer l'envoi (pensez à regarder les spams). Le lien est valable
+                24&nbsp;heures&nbsp;: tant qu'il n'est pas confirmé, votre message ne m'est pas transmis.
+              </p>
               <Button
                 variant="secondary"
                 icon={null}
@@ -226,7 +257,8 @@ export default function Contact() {
                   </p>
                 ) : (
                   <p id="hint-message" className="field__hint">
-                    20 caractères minimum. Parlez-moi de votre projet, de vos délais et de votre équipe.
+                    Entre {MESSAGE_MIN} et {MESSAGE_MAX} caractères ({values.message.trim().length}&nbsp;/&nbsp;{MESSAGE_MAX}).
+                    Parlez-moi de votre projet, de vos délais et de votre équipe.
                   </p>
                 )}
               </div>
@@ -237,13 +269,15 @@ export default function Contact() {
                 <input id="field-website" name="website" type="text" tabIndex={-1} autoComplete="off" />
               </div>
 
+              <Turnstile onToken={setTurnstileToken} resetSignal={turnstileReset} />
+
               <div className="contact__submit">
                 <Button type="submit" disabled={status === "sending"}>
                   {status === "sending" ? "Envoi en cours" : "Envoyer"}
                 </Button>
                 {status === "error" && (
                   <p className="field__error" role="alert">
-                    Le message n'a pas pu être envoyé. Réessayez, ou écrivez-moi directement à{" "}
+                    {serverError} Réessayez, ou écrivez-moi directement à{" "}
                     <a href={`mailto:${SOCIAL_LINKS.email}`}>{SOCIAL_LINKS.email}</a>.
                   </p>
                 )}
